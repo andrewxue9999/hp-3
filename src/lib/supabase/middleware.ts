@@ -1,0 +1,62 @@
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import { getSupabaseEnv } from "@/lib/supabase/env";
+
+function clearSupabaseCookies(request: NextRequest, response: NextResponse) {
+  for (const cookie of request.cookies.getAll()) {
+    if (!cookie.name.startsWith("sb-")) continue;
+
+    request.cookies.delete(cookie.name);
+    response.cookies.delete(cookie.name);
+  }
+}
+
+export const updateSession = async (request: NextRequest) => {
+  const response = NextResponse.next({ request });
+  let supabaseUrl: string;
+  let supabaseAnonKey: string;
+
+  try {
+    ({ supabaseUrl, supabaseAnonKey } = getSupabaseEnv());
+  } catch {
+    return response;
+  }
+
+  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(
+        cookiesToSet: Array<{
+          name: string;
+          value: string;
+          options?: Record<string, unknown>;
+        }>,
+      ) {
+        cookiesToSet.forEach(({ name, value, options }) => {
+          request.cookies.set(name, value);
+          response.cookies.set(name, value, options as never);
+        });
+      },
+    },
+  });
+
+  try {
+    await supabase.auth.getUser();
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "refresh_token_not_found"
+    ) {
+      clearSupabaseCookies(request, response);
+      return response;
+    }
+
+    return response;
+  }
+
+  return response;
+};
